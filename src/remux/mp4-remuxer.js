@@ -45,8 +45,11 @@ class MP4Remuxer {
         this._audioMeta = null;
         this._videoMeta = null;
 
-        this._audioSegmentInfoList = new MediaSegmentInfoList('audio');
-        this._videoSegmentInfoList = new MediaSegmentInfoList('video');
+        // For live streams, cap each list at 30 segments to prevent unbounded
+        // memory growth.  For VOD the lists are kept unlimited (original behaviour).
+        let liveMaxSegments = this._isLive ? 30 : undefined;
+        this._audioSegmentInfoList = new MediaSegmentInfoList('audio', liveMaxSegments);
+        this._videoSegmentInfoList = new MediaSegmentInfoList('video', liveMaxSegments);
 
         this._onInitSegment = null;
         this._onMediaSegment = null;

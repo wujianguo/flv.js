@@ -111,13 +111,59 @@ export class IDRSampleList {
 
 }
 
-// Data structure for recording information of media segments in single track.
+/**
+ * Data structure for recording information of media segments in a single track.
+ *
+ * When `isLive = true`, the list can grow without bound unless you supply
+ * `maxSegments` and/or `windowSeconds` to cap its size.  As long as *at least
+ * one* of the two constraints is exceeded, old segments are trimmed from the
+ * front of the list on every `append()` call.  If neither parameter is
+ * provided the original unlimited behaviour is preserved.
+ *
+ * @example <caption>Live stream – keep at most 30 segments</caption>
+ * const list = new MediaSegmentInfoList('video', 30);
+ *
+ * @example <caption>Live stream – keep at most 60 s of history</caption>
+ * const list = new MediaSegmentInfoList('video', undefined, 60);
+ *
+ * @example <caption>Live stream – both constraints active</caption>
+ * const list = new MediaSegmentInfoList('video', 30, 60);
+ */
 export class MediaSegmentInfoList {
 
-    constructor(type) {
+    /**
+     * @param {string} type          - Track type, either `'audio'` or `'video'`.
+     * @param {number} [maxSegments] - Maximum number of segments to retain in the
+     *   list.  Old segments are removed from the front whenever the list exceeds
+     *   this count.  Omit (or pass `undefined`) to disable the count limit.
+     *   A typical value for live streams is `30`.
+     * @param {number} [windowSeconds] - Maximum look-back window in **seconds**.
+     *   Segments whose `lastSample.dts` falls earlier than
+     *   `latestDts − windowSeconds * 1000` are removed.  Omit (or pass
+     *   `undefined`) to disable the time-window limit (default: off).
+     */
+    constructor(type, maxSegments, windowSeconds) {
         this._type = type;
         this._list = [];
         this._lastAppendLocation = -1;  // cached last insert location
+
+        /**
+         * Maximum number of segments kept in `_list`.
+         * `undefined` means no count-based limit.
+         * @type {number|undefined}
+         */
+        this._maxSegments = (typeof maxSegments === 'number' && maxSegments > 0)
+            ? maxSegments
+            : undefined;
+
+        /**
+         * Maximum look-back window converted to milliseconds.
+         * `undefined` means no time-based limit.
+         * @type {number|undefined}
+         */
+        this._windowMs = (typeof windowSeconds === 'number' && windowSeconds > 0)
+            ? windowSeconds * 1000
+            : undefined;
     }
 
     get type() {
@@ -193,6 +239,67 @@ export class MediaSegmentInfoList {
 
         this._lastAppendLocation = insertIdx;
         this._list.splice(insertIdx, 0, msi);
+
+        // Trim old segments to honour maxSegments / windowSeconds constraints.
+        // Only runs when at least one constraint has been configured.
+        this._trimOldSegments();
+    }
+
+    /**
+     * Remove segments from the **front** of the list until both active
+     * constraints are satisfied:
+     *   - `_list.length <= _maxSegments`  (when `_maxSegments` is set)
+     *   - oldest `lastSample.dts >= latestDts - _windowMs`  (when `_windowMs` is set)
+     *
+     * If neither `_maxSegments` nor `_windowMs` is configured this method is a
+     * no-op, preserving the original unlimited behaviour.
+     *
+     * @private
+     */
+    _trimOldSegments() {
+        let list = this._list;
+
+        // Nothing to do when no constraints are active.
+        if (this._maxSegments === undefined && this._windowMs === undefined) {
+            return;
+        }
+
+        if (list.length === 0) {
+            return;
+        }
+
+        // Derive the reference dts from the most-recently-appended segment.
+        let latestSample = list[list.length - 1].lastSample;
+        let latestDts = latestSample ? latestSample.dts : 0;
+
+        // Remove segments from the front as long as any constraint is violated.
+        while (list.length > 0) {
+            let remove = false;
+
+            if (this._maxSegments !== undefined && list.length > this._maxSegments) {
+                remove = true;
+            }
+
+            if (!remove && this._windowMs !== undefined) {
+                let oldestSample = list[0].lastSample;
+                if (oldestSample && (latestDts - oldestSample.dts) > this._windowMs) {
+                    remove = true;
+                }
+            }
+
+            if (!remove) {
+                break;
+            }
+
+            list.shift();
+
+            // Keep _lastAppendLocation in sync with the shifted index.
+            if (this._lastAppendLocation > 0) {
+                this._lastAppendLocation--;
+            } else {
+                this._lastAppendLocation = -1;
+            }
+        }
     }
 
     getLastSegmentBefore(originalBeginDts) {

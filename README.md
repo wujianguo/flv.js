@@ -73,6 +73,40 @@ You only have to provide a playlist for `MediaDataSource`. See [multipart.md](do
 ## Livestream playback
 See [livestream.md](docs/livestream.md)
 
+## Live stream memory management
+
+When playing live streams (`isLive: true`), `MediaSegmentInfoList` now supports
+two optional constructor parameters to prevent unbounded memory growth:
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `maxSegments` | `number` | `undefined` | Maximum number of segments retained. Old segments are dropped from the front once this limit is exceeded. A value of `30` is used automatically when `isLive: true`. |
+| `windowSeconds` | `number` | `undefined` (off) | Maximum look-back window in seconds. Segments older than `latestDts − windowSeconds * 1000` ms are dropped. |
+
+Both constraints are independent – a segment is removed as soon as **either**
+limit is violated.  If neither parameter is provided, the original unlimited
+behaviour is preserved (useful for VOD).
+
+```js
+import { MediaSegmentInfoList } from 'flv.js/src/core/media-segment-info.js';
+
+// Keep at most 30 segments (live default)
+const list = new MediaSegmentInfoList('video', 30);
+
+// Keep at most a 60-second window of history
+const list2 = new MediaSegmentInfoList('video', undefined, 60);
+
+// Both constraints active
+const list3 = new MediaSegmentInfoList('video', 30, 60);
+
+// Original unlimited behaviour (VOD)
+const list4 = new MediaSegmentInfoList('video');
+```
+
+> **Note:** `MP4Remuxer` automatically passes `maxSegments = 30` to both its
+> audio and video `MediaSegmentInfoList` instances when `config.isLive === true`,
+> so most users will benefit without any extra configuration.
+
 ## API and Configuration
 See [api.md](docs/api.md)
 
